@@ -1067,6 +1067,12 @@ class CrawlLinksNode:
                         resolver=resolver,
                         request_fn=request_with_policy,
                     )
+                    # Bitrix archives occasionally advertise a stale tail
+                    # page (PrimePress currently returns 410 after page 29).
+                    # Treat a missing next page as a normal pagination stop;
+                    # the already collected pages remain valid output.
+                    if response.status_code in {404, 410}:
+                        break
                     response.raise_for_status()
                     responses.append(response)
                     documents.append(response.text)

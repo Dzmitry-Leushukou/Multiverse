@@ -524,6 +524,7 @@ def centraldepo_market_news_graph(source_id: str, dataset_id: str, *, incrementa
         "drop_query_params": ["utm_source", "utm_medium", "utm_campaign", "sphrase_id"],
         "save_artifacts": True,
     }
+
     mapping_fields = [
         {"target": "source_id", "constant": "centraldepo-news"},
         {"target": "source_name", "constant": "Центральный депозитарий / новости"},
@@ -559,6 +560,106 @@ def centraldepo_market_news_graph(source_id: str, dataset_id: str, *, incrementa
             {"id": "output", "type": "output", "position": {"x": 1120, "y": 180}, "config": {"input_path": "records", "name": "market_news"}},
         ],
         "edges": [{"id": "e1", "source": "trigger", "target": "crawl"}, {"id": "e2", "source": "crawl", "target": "mapping"}, {"id": "e3", "source": "mapping", "target": "validate"}, {"id": "e4", "source": "validate", "target": "output"}],
+    }
+
+
+def primepress_analysis_market_news_graph(source_id: str, dataset_id: str, *, incremental: bool = False) -> dict:
+    """PrimePress ``Аналитика`` archive, list → detail over HTTP.
+
+    The Bitrix archive contains a related-articles sidebar inside each card;
+    the scoped listing selector and URL frontier deliberately exclude those
+    ``/news/analitika/`` links and sample/invoice routes.  Commercial reviews
+    remain in the shared dataset with their public metadata and an auditable
+    ``PAYWALLED`` access state; no paywall is bypassed.
+    """
+    crawl_config = {
+        "listing_url": "https://primepress.by/analitika/",
+        "source_entry_url": "https://primepress.by/analitika/",
+        "base_url": "https://primepress.by/",
+        "listing_fetch_mode": "HTTP",
+        "link_selector": "div.pagenav_wrap > div.item > div.col-left > div.title > a[href]",
+        "url_pattern": r"/analitika/(?!poluchit-obrazets/)[^/?#]+/?$",
+        "same_origin_only": True,
+        "pagination_enabled": True,
+        "pagination_max_pages": 100,
+        "pagination_next_selector": ".pagenav a.btn_next[href], .pagenav a[rel='next'][href]",
+        "pagination_wait_ms": 250,
+        "crawler_config_version": "primepress-analysis-list-detail-v1",
+        "include_listing_fields": True,
+        "max_items": 5000,
+        "max_pages": 5000,
+        "concurrency": 6,
+        "delay_ms": 100,
+        "request_retries": 2,
+        "request_timeout": 45,
+        "timeout": 900,
+        "detail_fetch_mode": "HTTP",
+        "language": "ru",
+        "source_name": "PrimePress",
+        "attachment_base_url": "https://primepress.by/",
+        "attachment_documents": {
+            "enabled": True,
+            "max_files": 25,
+            "extensions": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip"],
+        },
+        "detail_fields": [
+            {"name": "title", "selector": "h1.title.full-title, h1.title, h1"},
+            {"name": "summary_raw", "selector": "meta[name='description']", "attribute": "content"},
+            {"name": "source_published_at", "selector": "[itemprop='datePublished']", "attribute": "content", "timezone": "Europe/Minsk", "format": "YYYY-MM-DD"},
+            {"name": "body_text", "selector": "[itemprop='articleBody']", "value": "text"},
+            {"name": "body_html", "selector": "[itemprop='articleBody']", "value": "html"},
+            {"name": "tables", "selector": "[itemprop='articleBody'] table", "multiple": True, "value": "structured_tables"},
+            {"name": "attachments", "selector": "[itemprop='articleBody'] a[href$='.pdf'], [itemprop='articleBody'] a[href$='.doc'], [itemprop='articleBody'] a[href$='.docx'], [itemprop='articleBody'] a[href$='.xls'], [itemprop='articleBody'] a[href$='.xlsx'], [itemprop='articleBody'] a[href$='.csv'], [itemprop='articleBody'] a[href$='.zip']", "multiple": True, "value": "links"},
+            {"name": "paywall_marker", "selector": ".buy-price, .detail_analitika_price, .price_list"},
+        ],
+        "detail_constants": {"language": "ru", "source_name": "PrimePress"},
+        "drop_query_params": ["utm_source", "utm_medium", "utm_campaign", "bxrand"],
+        "save_artifacts": True,
+    }
+    mapping_fields = [
+        {"target": "source_id", "constant": "primepress-analysis"},
+        {"target": "source_name", "constant": "PrimePress / аналитика"},
+        {"target": "source_section", "constant": "analysis"},
+        {"target": "source_authority", "constant": "PRIMARY_OR_MEDIA"},
+        {"target": "external_id", "source_path": "record_id"},
+        {"target": "identity_key", "source_path": "record_id"},
+        {"target": "canonical_url", "source_path": "url"},
+        {"target": "title", "source_path": "title"},
+        {"target": "summary_raw", "source_path": "summary_raw"},
+        {"target": "body_text", "source_path": "body_text"},
+        {"target": "body_html", "source_path": "body_html"},
+        {"target": "tables", "source_path": "tables", "default": []},
+        {"target": "source_published_at", "source_path": "source_published_at"},
+        {"target": "candidate_status", "source_path": "candidate_status"},
+        {"target": "access_status", "source_path": "access_status"},
+        {"target": "access_evidence", "source_path": "access_evidence"},
+        {"target": "selection_rule_id", "source_path": "selection_rule_id"},
+        {"target": "selection_rule_version", "constant": "news-passport-v2"},
+        {"target": "selection_reason", "source_path": "selection_reason"},
+        {"target": "selection_evidence", "source_path": "selection_evidence"},
+        {"target": "attachments", "source_path": "attachments", "default": []},
+        {"target": "language", "source_path": "language"},
+        {"target": "fetched_at", "source_path": "fetched_at"},
+        {"target": "observed_at", "source_path": "observed_at"},
+    ]
+    operations = [
+        {"type": "classify_access", "fields": ["paywall_marker", "title", "summary_raw", "body_text"], "default": "PUBLIC", "rules": [
+            {"status": "PAYWALLED", "when": {"anyPatterns": ["Стоимость:", "Платный контент"]}},
+        ], "redactFields": ["body_text", "body_html"]},
+        {"type": "select_by_rules", "fields": ["title", "summary_raw", "body_text", "url"], "default": {"action": "INCLUDE", "ruleId": "primepress-analysis-all-v1", "reason": "all articles in the configured PrimePress analytics section"}, "rules": []},
+    ]
+    return {
+        "version": 1,
+        "settings": {"source_id": source_id, "dataset_id": dataset_id, "natural_key_fields": ["source_id", "identity_key"], "review_policy": {"new": False, "changed": False, "confidence_below": 0.8}},
+        "nodes": [
+            {"id": "trigger", "type": "manual_trigger", "position": {"x": 30, "y": 180}, "config": {}},
+            {"id": "crawl", "type": "crawl_links", "position": {"x": 280, "y": 180}, "config": crawl_config},
+            {"id": "process", "type": "transform", "position": {"x": 560, "y": 180}, "config": {"input_path": "records", "operations": operations, "identity": ["url"]}},
+            {"id": "mapping", "type": "mapping", "position": {"x": 820, "y": 180}, "config": {"input_path": "records", "fields": mapping_fields}},
+            {"id": "validate", "type": "validate", "position": {"x": 1080, "y": 180}, "config": {"input_path": "records", "required": ["source_id", "source_name", "canonical_url", "title", "candidate_status", "access_status", "selection_rule_id"], "fail_on_error": True}},
+            {"id": "output", "type": "output", "position": {"x": 1340, "y": 180}, "config": {"input_path": "records", "name": "market_news"}},
+        ],
+        "edges": [{"id": "e1", "source": "trigger", "target": "crawl"}, {"id": "e2", "source": "crawl", "target": "process"}, {"id": "e3", "source": "process", "target": "mapping"}, {"id": "e4", "source": "mapping", "target": "validate"}, {"id": "e5", "source": "validate", "target": "output"}],
     }
 
 

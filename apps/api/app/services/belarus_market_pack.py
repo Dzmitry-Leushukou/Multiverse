@@ -35,6 +35,7 @@ from app.seed_templates import (
     minfin_market_news_graph,
     nbrb_market_press_graph,
     nbrb_market_statistics_graph,
+    primepress_analysis_market_news_graph,
 )
 from app.services.preset_compiler import compile_preset
 from sqlalchemy import select
@@ -74,6 +75,7 @@ WORKFLOW_PREFIXES = {
     "news-06": "new-news-06",
     "news-07": "new-news-07",
     "news-08": "new-news-08",
+    "news-09": "new-news-09",
     "news-03": "new-news-03",
 }
 
@@ -345,6 +347,8 @@ def install_belarus_market_pack(db: Session, admin: User) -> dict[str, int]:
                 if descriptor.key == "news-07"
                 else centraldepo_market_news_graph(source.id, dataset.id, incremental=True)
                 if descriptor.key == "news-08"
+                else primepress_analysis_market_news_graph(source.id, dataset.id, incremental=True)
+                if descriptor.key == "news-09"
                 else compile_preset(blueprint.graph_json, preset.__dict__).graph
             )
             graph["settings"]["source_id"] = source.id
@@ -502,6 +506,24 @@ def install_belarus_market_pack(db: Session, admin: User) -> dict[str, int]:
             # that legacy row in-place with the reviewed HTTP list/detail
             # graph, preserving workflow, membership and provenance IDs.
             graph = centraldepo_market_news_graph(source.id, dataset.id, incremental=True)
+            workflow.graph_json = graph
+            workflow.version += 1
+            workflow.published_version = None
+            workflow.graph_json["settings"]["compiledPlanDigest"] = compile_executable_plan(graph, project_id=project.id, workflow_id=workflow.id, workflow_version=workflow.version, source_id=source.id, revision_refs={"sourcePresetRevisionId": preset.id}).digest
+        elif descriptor.key == "news-09" and (
+            not any(node.get("id") == "crawl" for node in (workflow.graph_json or {}).get("nodes", []))
+            or "https://primepress.by/analitika/" not in str(next((node.get("config", {}).get("listing_url", "") for node in (workflow.graph_json or {}).get("nodes", []) if node.get("id") == "crawl"), ""))
+            or "div.pagenav_wrap > div.item > div.col-left > div.title > a[href]" not in str(next((node.get("config", {}).get("link_selector", "") for node in (workflow.graph_json or {}).get("nodes", []) if node.get("id") == "crawl"), ""))
+            or "primepress-analysis-list-detail-v1" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "primepress-analysis-all-v1" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "PAYWALLED" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "structured_tables" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "attachment_documents" not in str((workflow.graph_json or {}).get("nodes", []))
+        ):
+            # NEWS-09 used to be compiled from the generic passport graph.
+            # Repair it in place so a re-bootstrap converges to the reviewed
+            # PrimePress list/detail contract without changing row IDs.
+            graph = primepress_analysis_market_news_graph(source.id, dataset.id, incremental=True)
             workflow.graph_json = graph
             workflow.version += 1
             workflow.published_version = None
