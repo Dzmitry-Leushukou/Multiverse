@@ -12,12 +12,12 @@ from app.models import (
     User,
     Workflow,
 )
+from app.seed_templates import centraldepo_market_news_graph, minfin_market_news_graph
 from app.services.belarus_market_pack import (
     _preset_config,
     install_belarus_market_pack,
     passport_sources,
 )
-from app.seed_templates import minfin_market_news_graph
 from sqlalchemy import func, select
 from workflow_engine.nodes import ParseTableNode, TransformNode
 from workflow_engine.types import ExecutionContext
@@ -109,6 +109,26 @@ def test_minfin_news_uses_scoped_archive_detail_graph_with_auditable_selection()
     assert any(field["name"] == "attachments" and field["value"] == "links" for field in crawl["detail_fields"])
     assert {field["target"]: field.get("constant") for field in mapping}["source_id"] == "minfin-news"
     assert {field["target"]: field.get("constant") for field in mapping}["selection_rule_id"] == "minfin-news-all-v1"
+
+
+def test_centraldepo_news_uses_complete_http_list_detail_graph():
+    graph = centraldepo_market_news_graph("source", "dataset", incremental=True)
+    crawl = next(node["config"] for node in graph["nodes"] if node["id"] == "crawl")
+    mapping = next(node["config"]["fields"] for node in graph["nodes"] if node["id"] == "mapping")
+
+    assert crawl["listing_url"] == "https://www.centraldepo.by/news/"
+    assert crawl["listing_fetch_mode"] == "HTTP"
+    assert crawl["link_selector"] == "div.news-list__item .item-title a[href]"
+    assert crawl["pagination_enabled"] is True
+    assert crawl["pagination_next_selector"] == ".bx-pagination .bx-pag-next a[href]"
+    assert crawl["max_pages"] == 5000
+    assert crawl["crawler_config_version"] == "centraldepo-list-detail-v3"
+    assert crawl["save_artifacts"] is True
+    assert any(field["name"] == "tables" and field["value"] == "structured_tables" for field in crawl["detail_fields"])
+    assert any(field["name"] == "attachments" and field["value"] == "links" for field in crawl["detail_fields"])
+    constants = {field["target"]: field.get("constant") for field in mapping}
+    assert constants["source_id"] == "centraldepo-news"
+    assert constants["selection_rule_id"] == "centraldepo-news-all-v1"
 
 
 def test_installer_creates_the_dedicated_minfin_news_workflow(client):

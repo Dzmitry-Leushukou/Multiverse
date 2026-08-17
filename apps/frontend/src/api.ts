@@ -23,6 +23,21 @@ async function request(path:string, options:RequestInit={}, retry=true){
 export async function api<T>(path:string, options:RequestInit={}):Promise<T>{
  const res=await request(path,options); if(!res.ok){const data=await res.json().catch(()=>({}));throw new Error(data.detail||`HTTP ${res.status}`)}; const ct=res.headers.get('content-type')||''; return (ct.includes('json')?await res.json():await res.blob()) as T;
 }
+
+/** Start a browser download without revoking the object URL before the browser
+ * has had a chance to consume it (notably important for large XLSX files and
+ * embedded/in-app browsers). */
+export function triggerDownload(blob:Blob, filename:string){
+ if(!blob.size)throw new Error('Сервер вернул пустой файл. Повторите экспорт.');
+ const url=URL.createObjectURL(blob);
+ const link=document.createElement('a');
+ link.href=url;
+ link.download=filename;
+ link.style.display='none';
+ document.body.appendChild(link);
+ link.click();
+ window.setTimeout(()=>{URL.revokeObjectURL(url);link.remove()},1500);
+}
 export async function apiForm<T>(path:string, body:FormData, options:RequestInit={}):Promise<T>{
  const res=await request(path,{...options,method:options.method||'POST',body});if(!res.ok){const data=await res.json().catch(()=>({}));throw new Error(data.detail||`HTTP ${res.status}`)}return await res.json() as T;
 }

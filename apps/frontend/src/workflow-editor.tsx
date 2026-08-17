@@ -3,7 +3,7 @@ import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {useParams} from 'react-router-dom';
 import {Background,Connection,Controls,Edge,Handle,MiniMap,Node,NodeProps,Position,ReactFlow,ReactFlowInstance,addEdge,useEdgesState,useNodesState} from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import {api} from './api';
+import {api,triggerDownload} from './api';
 import {ErrorPanel,Header,JsonView,Loading,Modal,StatusBadge} from './components';
 import {GuidedJsonEditor} from './node-editors';
 
@@ -55,7 +55,7 @@ export function WorkflowEditorPage(){
  async function publish(){try{if(!await validate())return;const result=await api<any>(`/workflows/${id}/publish`,{method:'POST'});setMessage(`Опубликована immutable версия ${result.published_version}`);await qc.invalidateQueries({queryKey:['workflow',id]})}catch(error){setMessage(`Публикация не выполнена: ${error instanceof Error?error.message:String(error)}`)}}
  async function run(usePublished=false){if(!sourceId){setMessage('Сначала выберите «Источник запуска» в верхней панели.');return}try{await save();const result=await api<any>(`/workflows/${id}/run`,{method:'POST',body:JSON.stringify({source_id:sourceId,inputs:{},synchronous:false,use_published:usePublished,run_clock_mode:runAt?'manual':'current',run_at:runAt||null,timezone:runTimezone})});setRunResult(result);setRunClockOpen(false);setMessage(`Запуск поставлен в очередь: ${result.status}. Результат появится в «Запуски».`)}catch(error){setRunClockOpen(false);setMessage(`Запуск не выполнен: ${error instanceof Error?error.message:String(error)}`)}}
  async function runAll(usePublished=false){await save();const result=await api<any[]>(`/workflows/${id}/run-all`,{method:'POST',body:JSON.stringify({inputs:{},synchronous:false,use_published:usePublished,run_clock_mode:runAt?'manual':'current',run_at:runAt||null,timezone:runTimezone})});setRunClockOpen(false);setMessage(`Общий запуск поставлен в очередь: ${result.length} источников. Результаты появятся в «Запуски» и общем dataset.`)}
- async function exportWorkflow(){const blob=await api<Blob>(`/workflows/${id}/export`);const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=`workflow-${workflow.data?.name||id}.json`;link.click();URL.revokeObjectURL(link.href)}
+ async function exportWorkflow(){const blob=await api<Blob>(`/workflows/${id}/export`);triggerDownload(blob,`workflow-${workflow.data?.name||id}.json`)}
  function connect(connection:Connection){const source=nodes.find(node=>node.id===connection.source);const target=nodes.find(node=>node.id===connection.target);if(source&&target&&source.data.output_type!==target.data.input_type){setMessage(`Несовместимые порты: ${source.data.output_type} → ${target.data.input_type}. Добавьте adapter node.`);return}setEdges(x=>addEdge({...connection,type:'smoothstep'},x))}
  async function testNode(){if(!selected||!selectedId)return;const result=await api<any>('/workflows/node-test',{method:'POST',body:JSON.stringify({node_type:selected.data.type,config:selected.data.config,source_id:sourceId||null,inputs:{},graph:serializedGraph(),target_node_id:selectedId})});if(selected.data.type==='json_path')setJsonPreview((Object.values(result.node_outputs||{}).find((value:any)=>value&&typeof value==='object'&&'body' in value) as any)?.body??null);setTestResult(result)}
  if(workflow.isLoading||catalogQuery.isLoading)return <Loading/>;if(workflow.error)return <ErrorPanel error={workflow.error}/>;

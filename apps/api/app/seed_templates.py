@@ -468,6 +468,100 @@ def minfin_market_news_graph(source_id: str, dataset_id: str, *, incremental: bo
     }
 
 
+def centraldepo_market_news_graph(source_id: str, dataset_id: str, *, incremental: bool = False) -> dict:
+    """Central Depository ``Новости`` section, list → detail over HTTP.
+
+    Centraldepo is a Bitrix HTML archive (not an RSS feed): the listing has
+    numbered ``PAGEN_1`` pages and each card points at a full article page.
+    Keep the frontier constrained to ``/news/`` so links from navigation,
+    documents and the related-news sidebar cannot leak into the dataset.
+    """
+    crawl_config = {
+        "listing_url": "https://www.centraldepo.by/news/",
+        "source_entry_url": "https://www.centraldepo.by/news/",
+        "base_url": "https://www.centraldepo.by/",
+        "listing_fetch_mode": "HTTP",
+        "link_selector": "div.news-list__item .item-title a[href]",
+        "url_pattern": r"/news/(?!\?)[^/?#]+/?$",
+        "same_origin_only": True,
+        "pagination_enabled": True,
+        "pagination_max_pages": 140,
+        "pagination_next_selector": ".bx-pagination .bx-pag-next a[href]",
+        "pagination_wait_ms": 250,
+        "crawler_config_version": "centraldepo-list-detail-v3",
+        "include_listing_fields": True,
+        "max_items": 5000,
+        # ``CrawlLinksNode`` uses ``max_pages`` as its legacy fan-out ceiling,
+        # independently from listing pagination.  It therefore must cover all
+        # cards, not merely the 140 listing pages (about ten cards per page).
+        "max_pages": 5000,
+        "concurrency": 6,
+        "delay_ms": 100,
+        "request_retries": 2,
+        "request_timeout": 45,
+        "timeout": 900,
+        "detail_fetch_mode": "HTTP",
+        "language": "ru",
+        "source_name": "Центральный депозитарий",
+        "attachment_base_url": "https://www.centraldepo.by/",
+        "attachment_documents": {
+            "enabled": True,
+            "max_files": 50,
+            "extensions": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip"],
+        },
+        "detail_fields": [
+            {"name": "title", "selector": "h1.page-title, h1"},
+            {"name": "source_published_at", "selector": ".news_date_time_detail", "timezone": "Europe/Minsk", "format": "DD.MM.YYYY"},
+            # A few early archive pages lack ``detail_text`` but still carry
+            # the publication inside ``news_detail_wrapp``.  The fallback
+            # keeps those public articles instead of failing the whole run.
+            {"name": "body_text", "selector": ".news_detail_wrapp .detail_text, .news_detail_wrapp, main", "value": "text"},
+            {"name": "body_html", "selector": ".news_detail_wrapp .detail_text, .news_detail_wrapp, main", "value": "html"},
+            {"name": "tables", "selector": ".news_detail_wrapp .detail_text table", "multiple": True, "value": "structured_tables"},
+            {"name": "attachments", "selector": ".news_detail_wrapp .detail_text a[href$='.pdf'], .news_detail_wrapp .detail_text a[href$='.doc'], .news_detail_wrapp .detail_text a[href$='.docx'], .news_detail_wrapp .detail_text a[href$='.xls'], .news_detail_wrapp .detail_text a[href$='.xlsx'], .news_detail_wrapp .detail_text a[href$='.csv'], .news_detail_wrapp .detail_text a[href$='.zip']", "multiple": True, "value": "links"},
+        ],
+        "detail_constants": {"language": "ru", "source_name": "Центральный депозитарий"},
+        "drop_query_params": ["utm_source", "utm_medium", "utm_campaign", "sphrase_id"],
+        "save_artifacts": True,
+    }
+    mapping_fields = [
+        {"target": "source_id", "constant": "centraldepo-news"},
+        {"target": "source_name", "constant": "Центральный депозитарий / новости"},
+        {"target": "source_section", "constant": "news"},
+        {"target": "source_authority", "constant": "PRIMARY"},
+        {"target": "external_id", "source_path": "record_id"},
+        {"target": "identity_key", "source_path": "record_id"},
+        {"target": "canonical_url", "source_path": "url"},
+        {"target": "title", "source_path": "title"},
+        {"target": "body_text", "source_path": "body_text"},
+        {"target": "body_html", "source_path": "body_html"},
+        {"target": "tables", "source_path": "tables", "default": []},
+        {"target": "source_published_at", "source_path": "source_published_at"},
+        {"target": "candidate_status", "constant": "INCLUDE"},
+        {"target": "access_status", "constant": "PUBLIC"},
+        {"target": "selection_rule_id", "constant": "centraldepo-news-all-v1"},
+        {"target": "selection_rule_version", "constant": "news-passport-v2"},
+        {"target": "selection_reason", "constant": "all public publications in the official Centraldepo news section"},
+        {"target": "selection_evidence", "constant": {"section_url": "https://www.centraldepo.by/news/", "listing_selector": "div.news-list__item .item-title a[href]", "url_prefix": "/news/"}},
+        {"target": "attachments", "source_path": "attachments", "default": []},
+        {"target": "language", "source_path": "language"},
+        {"target": "fetched_at", "source_path": "fetched_at"},
+        {"target": "observed_at", "source_path": "observed_at"},
+    ]
+    return {
+        "version": 1,
+        "settings": {"source_id": source_id, "dataset_id": dataset_id, "natural_key_fields": ["source_id", "identity_key"], "review_policy": {"new": False, "changed": False, "confidence_below": 0.8}},
+        "nodes": [
+            {"id": "trigger", "type": "manual_trigger", "position": {"x": 30, "y": 180}, "config": {}},
+            {"id": "crawl", "type": "crawl_links", "position": {"x": 280, "y": 180}, "config": crawl_config},
+            {"id": "mapping", "type": "mapping", "position": {"x": 590, "y": 180}, "config": {"input_path": "records", "fields": mapping_fields}},
+            {"id": "validate", "type": "validate", "position": {"x": 850, "y": 180}, "config": {"input_path": "records", "required": ["source_id", "source_name", "canonical_url", "title", "body_text", "candidate_status", "access_status", "selection_rule_id"], "fail_on_error": True}},
+            {"id": "output", "type": "output", "position": {"x": 1120, "y": 180}, "config": {"input_path": "records", "name": "market_news"}},
+        ],
+        "edges": [{"id": "e1", "source": "trigger", "target": "crawl"}, {"id": "e2", "source": "crawl", "target": "mapping"}, {"id": "e3", "source": "mapping", "target": "validate"}, {"id": "e4", "source": "validate", "target": "output"}],
+    }
+
+
 def nbrb_market_press_graph(source_id: str, dataset_id: str, *, incremental: bool = False) -> dict:
     """NBRB press-release graph for the shared market-news dataset.
 

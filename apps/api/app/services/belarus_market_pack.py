@@ -26,19 +26,20 @@ from app.models import (
     Workflow,
     WorkflowBlueprintRevision,
 )
-from app.services.preset_compiler import compile_preset
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-from workflow_engine import compile_executable_plan, standard_v2_graph
 from app.seed_templates import (
     bcse_home_market_news_graph,
     bcse_market_news_category_graph,
     bcse_market_news_graph,
+    centraldepo_market_news_graph,
     economy_actual_information_graph,
     minfin_market_news_graph,
     nbrb_market_press_graph,
     nbrb_market_statistics_graph,
 )
+from app.services.preset_compiler import compile_preset
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from workflow_engine import compile_executable_plan, standard_v2_graph
 
 ROOT = Path(__file__).resolve().parents[4]
 PACK_ROOT = ROOT / "presets" / "belarus-market"
@@ -72,6 +73,7 @@ WORKFLOW_PREFIXES = {
     "news-05": "new-news-05",
     "news-06": "new-news-06",
     "news-07": "new-news-07",
+    "news-08": "new-news-08",
     "news-03": "new-news-03",
 }
 
@@ -341,6 +343,8 @@ def install_belarus_market_pack(db: Session, admin: User) -> dict[str, int]:
                 if descriptor.key == "news-06"
                 else minfin_market_news_graph(source.id, dataset.id, incremental=True)
                 if descriptor.key == "news-07"
+                else centraldepo_market_news_graph(source.id, dataset.id, incremental=True)
+                if descriptor.key == "news-08"
                 else compile_preset(blueprint.graph_json, preset.__dict__).graph
             )
             graph["settings"]["source_id"] = source.id
@@ -480,6 +484,24 @@ def install_belarus_market_pack(db: Session, admin: User) -> dict[str, int]:
             # NEWS-07 must stay tied to the official MinFin archive.  Do not
             # leave legacy generic workflows with an unscoped page frontier.
             graph = minfin_market_news_graph(source.id, dataset.id, incremental=True)
+            workflow.graph_json = graph
+            workflow.version += 1
+            workflow.published_version = None
+            workflow.graph_json["settings"]["compiledPlanDigest"] = compile_executable_plan(graph, project_id=project.id, workflow_id=workflow.id, workflow_version=workflow.version, source_id=source.id, revision_refs={"sourcePresetRevisionId": preset.id}).digest
+        elif descriptor.key == "news-08" and (
+            not any(node.get("id") == "crawl" for node in (workflow.graph_json or {}).get("nodes", []))
+            or "https://www.centraldepo.by/news/" not in str(next((node.get("config", {}).get("listing_url", "") for node in (workflow.graph_json or {}).get("nodes", []) if node.get("id") == "crawl"), ""))
+            or "div.news-list__item .item-title a[href]" not in str(next((node.get("config", {}).get("link_selector", "") for node in (workflow.graph_json or {}).get("nodes", []) if node.get("id") == "crawl"), ""))
+            or "centraldepo-news-all-v1" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "PAGEN_1" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "structured_tables" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "attachment_documents" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "centraldepo-list-detail-v3" not in str((workflow.graph_json or {}).get("nodes", []))
+        ):
+            # NEWS-08 used to be compiled from the generic profile.  Repair
+            # that legacy row in-place with the reviewed HTTP list/detail
+            # graph, preserving workflow, membership and provenance IDs.
+            graph = centraldepo_market_news_graph(source.id, dataset.id, incremental=True)
             workflow.graph_json = graph
             workflow.version += 1
             workflow.published_version = None

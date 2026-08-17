@@ -1,20 +1,48 @@
 import io
 import json
+import re
 from typing import Any
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import WriteOnlyCell
+from openpyxl.utils import get_column_letter
 from openpyxl.styles import Font
+
+# Excel cells reject C0 control characters (except tab/newline/CR) and cap
+# inline strings at 32,767 characters.  Crawled document/attachment text can
+# contain both, so sanitize at the workbook boundary rather than failing the
+# entire export.
+_EXCEL_ILLEGAL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_EXCEL_MAX_STRING = 32_767
+
+
+def _excel_value(value: object) -> object:
+    if isinstance(value, (dict, list)):
+        value = json.dumps(value, ensure_ascii=False, default=str)
+    if isinstance(value, str):
+        return _EXCEL_ILLEGAL_CHARS.sub("", value)[:_EXCEL_MAX_STRING]
+    return value
+
+
+def _append_values(ws: Any, values: list[object], *, header: bool = False) -> None:
+    """Append values and keep formula-looking crawled text as literal text."""
+    cells = []
+    for value in values:
+        cell = WriteOnlyCell(ws, value=value)
+        if isinstance(value, str) and value.startswith("="):
+            cell.data_type = "s"
+        if header:
+            cell.font = Font(bold=True)
+        cells.append(cell)
+    ws.append(cells)
 
 
 def export_xlsx(records: list[dict[str, Any]], metadata: dict[str, Any] | None = None) -> bytes:
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Данные"
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet("Данные")
     complex_fields = {"tables", "attachments", "official_api"}
     columns = sorted({key for row in records for key in row})
-    ws.append(columns)
-    for cell in ws[1]:
-        cell.font = Font(bold=True)
+    _append_values(ws, columns, header=True)
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:{chr(64+min(len(columns),26))}{max(len(records)+1,1)}" if columns else "A1:A1"
     for row in records:
@@ -23,17 +51,15 @@ def export_xlsx(records: list[dict[str, Any]], metadata: dict[str, Any] | None =
             value = row.get(column)
             if column in complex_fields and isinstance(value, (dict, list)):
                 value = _structured_summary(column, value)
-            elif isinstance(value, (dict, list)):
-                value = json.dumps(value, ensure_ascii=False)
-            values.append(value)
-        ws.append(values)
+            values.append(_excel_value(value))
+        _append_values(ws, values)
     for idx, col in enumerate(columns, 1):
         max_len = max([len(str(col))] + [len(str(row.get(col, ""))) for row in records])
-        ws.column_dimensions[ws.cell(1, idx).column_letter].width = min(max_len + 2, 60)
+        ws.column_dimensions[get_column_letter(idx)].width = min(max_len + 2, 60)
     if metadata:
         meta = wb.create_sheet("Метаданные")
         for key, value in metadata.items():
-            meta.append([key, json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value])
+            _append_values(meta, [key, _excel_value(value)])
     _append_tables_sheet(wb, records)
     _append_attachments_sheet(wb, records)
     _append_api_sheet(wb, records)
@@ -64,16 +90,14 @@ def _write_dynamic_sheet(wb: Workbook, title: str, rows: list[dict[str, object]]
         return
     ws = wb.create_sheet(title[:31])
     columns = sorted({key for row in rows for key in row})
-    ws.append(columns)
-    for cell in ws[1]:
-        cell.font = Font(bold=True)
+    _append_values(ws, columns, header=True)
     for row in rows:
-        ws.append([json.dumps(row.get(column), ensure_ascii=False) if isinstance(row.get(column), (dict, list)) else row.get(column) for column in columns])
+        _append_values(ws, [_excel_value(row.get(column)) for column in columns])
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:{chr(64 + min(len(columns), 26))}{max(len(rows) + 1, 1)}"
     for index, column in enumerate(columns, 1):
         width = max([len(str(column))] + [len(str(row.get(column, ""))) for row in rows])
-        ws.column_dimensions[ws.cell(1, index).column_letter].width = min(width + 2, 60)
+        ws.column_dimensions[get_column_letter(index)].width = min(width + 2, 60)
 
 
 def _append_tables_sheet(wb: Workbook, records: list[dict[str, Any]]) -> None:
