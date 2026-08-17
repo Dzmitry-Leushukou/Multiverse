@@ -699,7 +699,8 @@ class CrawlLinksNode:
                 if context.cancelled:
                     return []
                 async with semaphore:
-                    detail_url = candidate["url"]
+                    request_target = str(candidate.get("request_url") or candidate["url"])
+                    detail_url = request_target
                     detail_html = ""
                     artifact_content = b""
                     artifact_content_type = "text/html"
@@ -763,7 +764,7 @@ class CrawlLinksNode:
                                 # a successful direct HTTP probe. Some sites
                                 # intentionally reject non-browser requests.
                                 rendered = await BrowserOpenNode().execute(context, inputs, {
-                                    "url": candidate["url"], "wait_until": config.get("detail_wait_until", "networkidle"),
+                                "url": request_target, "wait_until": config.get("detail_wait_until", "networkidle"),
                                     "timeout": config.get("request_timeout", 45), "headers": headers,
                                     "capture_network": False, "full_page": False, "http_fallback": False,
                                 })
@@ -776,7 +777,7 @@ class CrawlLinksNode:
                             async with record_lock:
                                 errors.append({"url": candidate["url"], "record_id": candidate["record_id"], "error": str(error or "Browser request failed")})
                             return []
-                        detail_url = str(rendered.get("url") or candidate["url"])
+                        detail_url = str(rendered.get("url") or request_target)
                         detail_html = str(rendered.get("html") or rendered.get("body") or "")
                         artifact_content = detail_html.encode("utf-8")
                     else:
@@ -784,7 +785,7 @@ class CrawlLinksNode:
                             response = await request_with_egress_policy(
                                 client,
                                 "GET",
-                                candidate["url"],
+                                request_target,
                                 fetch_policy,
                                 egress_policy=egress_policy,
                                 resolver=resolver,
@@ -2337,8 +2338,31 @@ def build_url_frontier(
         raw_url = find_value(item, url_path)
         if not raw_url:
             continue
+        # URL normalization is an identity operation, not a request rewrite.
+        # A few public sites distinguish ``/page`` from ``/page/`` even
+        # though the canonical representation intentionally strips the final
+        # slash. Retain the resolved publisher link for the actual detail
+        # request, otherwise a valid card can silently turn into its 404 page.
+        request_url = urljoin(base_url, str(raw_url))
+        # Match canonical URL query hygiene (tracking parameters must not be
+        # sent to details) but deliberately retain the original path spelling,
+        # including a trailing slash.
+        request_parts = urlsplit(request_url)
+        configured = {item.lower() for item in (config.get("drop_query_params") or [])}
+        tracking = {"utm", "gclid", "fbclid", "yclid", "mc_cid", "mc_eid"}
+        request_query = [
+            (key, value)
+            for key, value in parse_qsl(request_parts.query, keep_blank_values=True)
+            if key.lower() not in configured
+            and key.lower() not in tracking
+            and not key.lower().startswith("utm_")
+        ]
+        request_url = urlunsplit((
+            request_parts.scheme.lower(), request_parts.netloc.lower(), request_parts.path,
+            urlencode(sorted(request_query)), "",
+        ))
         canonical = canonical_url(
-            urljoin(base_url, str(raw_url)),
+            request_url,
             list(config.get("drop_query_params") or []),
         )
         parts = urlsplit(canonical)
@@ -2362,7 +2386,7 @@ def build_url_frontier(
         if canonical in seen:
             continue
         seen.add(canonical)
-        frontier.append({"item": item, "url": canonical})
+        frontier.append({"item": item, "url": canonical, "request_url": request_url})
         if len(frontier) >= max(limit, 1):
             break
     return frontier

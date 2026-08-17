@@ -371,6 +371,103 @@ def economy_actual_information_graph(source_id: str, dataset_id: str, *, increme
     }
 
 
+def minfin_market_news_graph(source_id: str, dataset_id: str, *, incremental: bool = False) -> dict:
+    """Collect the complete public MinFin news stream from its dated archive.
+
+    The official RSS feed is useful for recent discovery but retains only a
+    short window and has no archive pagination.  The public ``/news/`` HTML
+    archive is therefore the authoritative listing: its card selector forms
+    the section boundary, while the month/page archive supplies history.
+    """
+    crawl_config = {
+        "listing_url": "https://www.minfin.gov.by/public/ru/news/",
+        "source_entry_url": "https://www.minfin.gov.by/public/ru/news/",
+        "base_url": "https://www.minfin.gov.by/",
+        "listing_fetch_mode": "HTTP",
+        # A calendar archive is available at /public/ru/news/YYYY/M/ and
+        # uses ordinary rel=next pagination.  The current page is the live
+        # frontier; date windows keep routine runs bounded and reproducible.
+        "link_selector": "article.news-post .list-item_news > a.special-btn[href]",
+        "url_pattern": r"/(?:ru/(?:[^/?#]+/)*[^/?#]+|upload/[^?#]+)$",
+        "same_origin_only": True,
+        "pagination_enabled": True,
+        "pagination_max_pages": 100,
+        "pagination_next_selector": ".pagination a[rel='next'][href]",
+        "include_listing_fields": True,
+        "max_items": 5000,
+        "max_pages": 5000,
+        "concurrency": 6,
+        "delay_ms": 150,
+        "request_retries": 2,
+        "request_timeout": 45,
+        "timeout": 900,
+        "detail_fetch_mode": "HTTP",
+        "direct_document_record": True,
+        "language": "ru",
+        "source_name": "Министерство финансов",
+        "attachment_base_url": "https://www.minfin.gov.by/",
+        "attachment_documents": {
+            "enabled": True,
+            "max_files": 50,
+            "extensions": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip"],
+        },
+        "detail_fields": [
+            {"name": "title", "selector": "h1"},
+            {"name": "summary_raw", "selector": "meta[name='description']", "attribute": "content"},
+            {"name": "source_published_at", "selector": "time[itemprop='datePublished'][datetime]", "attribute": "datetime", "timezone": "Europe/Minsk"},
+            {"name": "body_text", "selector": ".document [itemprop='text'], .document-content, main", "value": "text"},
+            {"name": "body_html", "selector": ".document [itemprop='text'], .document-content, main", "value": "html"},
+            {"name": "tables", "selector": ".document [itemprop='text'] table, .document-content table", "multiple": True, "value": "structured_tables"},
+            {"name": "attachments", "selector": ".document [itemprop='text'] a[href$='.pdf'], .document [itemprop='text'] a[href$='.doc'], .document [itemprop='text'] a[href$='.docx'], .document [itemprop='text'] a[href$='.xls'], .document [itemprop='text'] a[href$='.xlsx'], .document [itemprop='text'] a[href$='.csv'], .document [itemprop='text'] a[href$='.zip']", "multiple": True, "value": "links"},
+        ],
+        "detail_constants": {"language": "ru", "source_name": "Министерство финансов"},
+        "drop_query_params": ["utm_source", "utm_medium", "utm_campaign"],
+        "save_artifacts": True,
+    }
+    mapping_fields = [
+        {"target": "source_id", "constant": "minfin-news"},
+        {"target": "source_name", "constant": "Министерство финансов"},
+        {"target": "source_section", "constant": "news"},
+        {"target": "source_authority", "constant": "PRIMARY"},
+        {"target": "external_id", "source_path": "record_id"},
+        {"target": "identity_key", "source_path": "record_id"},
+        {"target": "canonical_url", "source_path": "url"},
+        {"target": "title", "source_path": "title"},
+        {"target": "summary_raw", "source_path": "summary_raw"},
+        {"target": "body_text", "source_path": "body_text"},
+        {"target": "body_html", "source_path": "body_html"},
+        {"target": "tables", "source_path": "tables", "default": []},
+        {"target": "source_published_at", "source_path": "source_published_at"},
+        {"target": "candidate_status", "constant": "INCLUDE"},
+        {"target": "access_status", "constant": "PUBLIC"},
+        {"target": "selection_rule_id", "constant": "minfin-news-all-v1"},
+        {"target": "selection_rule_version", "constant": "news-passport-v2"},
+        {"target": "selection_reason", "constant": "all public entries linked by cards in the official MinFin news archive"},
+        {"target": "selection_evidence", "constant": {"section_url": "https://www.minfin.gov.by/public/ru/news/", "listing_selector": "article.news-post .list-item_news > a.special-btn[href]", "category": "news"}},
+        {"target": "attachments", "source_path": "attachments", "default": []},
+        {"target": "language", "source_path": "language"},
+        {"target": "fetched_at", "source_path": "fetched_at"},
+        {"target": "observed_at", "source_path": "observed_at"},
+    ]
+    return {
+        "version": 1,
+        "settings": {"source_id": source_id, "dataset_id": dataset_id, "natural_key_fields": ["source_id", "identity_key"], "review_policy": {"new": False, "changed": False, "confidence_below": 0.8}},
+        "nodes": [
+            {"id": "trigger", "type": "manual_trigger", "position": {"x": 30, "y": 180}, "config": {}},
+            {"id": "crawl", "type": "crawl_links", "position": {"x": 280, "y": 180}, "config": crawl_config},
+            {"id": "mapping", "type": "mapping", "position": {"x": 590, "y": 180}, "config": {"input_path": "records", "fields": mapping_fields}},
+            {"id": "validate", "type": "validate", "position": {"x": 850, "y": 180}, "config": {"input_path": "records", "required": ["source_id", "source_name", "canonical_url", "title", "body_text", "candidate_status", "access_status", "selection_rule_id"], "fail_on_error": True}},
+            {"id": "output", "type": "output", "position": {"x": 1120, "y": 180}, "config": {"input_path": "records", "name": "market_news"}},
+        ],
+        "edges": [
+            {"id": "e1", "source": "trigger", "target": "crawl"},
+            {"id": "e2", "source": "crawl", "target": "mapping"},
+            {"id": "e3", "source": "mapping", "target": "validate"},
+            {"id": "e4", "source": "validate", "target": "output"},
+        ],
+    }
+
+
 def nbrb_market_press_graph(source_id: str, dataset_id: str, *, incremental: bool = False) -> dict:
     """NBRB press-release graph for the shared market-news dataset.
 

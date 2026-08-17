@@ -270,6 +270,23 @@ def test_frontier_title_patterns_filter_before_detail_fetches():
     assert [candidate["url"] for candidate in frontier] == ["https://www.nbrb.by/statistics/financialmarkets/avgintratesdyn"]
 
 
+def test_frontier_preserves_trailing_slash_for_detail_request_but_not_identity():
+    frontier = build_url_frontier(
+        [{"url": "/ru/activities_jewels/fund/pokupka/gosfond/", "title": "Prices"}],
+        base_url="https://www.minfin.gov.by/",
+        origin_url="https://www.minfin.gov.by/public/ru/news/",
+        url_path="url",
+        config={},
+        limit=10,
+    )
+
+    assert frontier == [{
+        "item": {"url": "/ru/activities_jewels/fund/pokupka/gosfond/", "title": "Prices"},
+        "url": "https://www.minfin.gov.by/ru/activities_jewels/fund/pokupka/gosfond",
+        "request_url": "https://www.minfin.gov.by/ru/activities_jewels/fund/pokupka/gosfond/",
+    }]
+
+
 def test_downloaded_xlsx_is_preserved_sheet_by_sheet():
     workbook = Workbook()
     sheet = workbook.active

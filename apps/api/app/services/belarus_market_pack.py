@@ -35,6 +35,7 @@ from app.seed_templates import (
     bcse_market_news_category_graph,
     bcse_market_news_graph,
     economy_actual_information_graph,
+    minfin_market_news_graph,
     nbrb_market_press_graph,
     nbrb_market_statistics_graph,
 )
@@ -70,6 +71,7 @@ WORKFLOW_PREFIXES = {
     "news-04": "new-news-04",
     "news-05": "new-news-05",
     "news-06": "new-news-06",
+    "news-07": "new-news-07",
     "news-03": "new-news-03",
 }
 
@@ -337,6 +339,8 @@ def install_belarus_market_pack(db: Session, admin: User) -> dict[str, int]:
                 if descriptor.key == "news-03"
                 else economy_actual_information_graph(source.id, dataset.id, incremental=True)
                 if descriptor.key == "news-06"
+                else minfin_market_news_graph(source.id, dataset.id, incremental=True)
+                if descriptor.key == "news-07"
                 else compile_preset(blueprint.graph_json, preset.__dict__).graph
             )
             graph["settings"]["source_id"] = source.id
@@ -460,6 +464,22 @@ def install_belarus_market_pack(db: Session, admin: User) -> dict[str, int]:
             or not (((workflow.graph_json or {}).get("settings", {}).get("review_policy") or {}).get("changed") is False)
         ):
             graph = economy_actual_information_graph(source.id, dataset.id, incremental=True)
+            workflow.graph_json = graph
+            workflow.version += 1
+            workflow.published_version = None
+            workflow.graph_json["settings"]["compiledPlanDigest"] = compile_executable_plan(graph, project_id=project.id, workflow_id=workflow.id, workflow_version=workflow.version, source_id=source.id, revision_refs={"sourcePresetRevisionId": preset.id}).digest
+        elif descriptor.key == "news-07" and (
+            not any(node.get("id") == "crawl" for node in (workflow.graph_json or {}).get("nodes", []))
+            or "https://www.minfin.gov.by/public/ru/news/" not in str(next((node.get("config", {}).get("listing_url", "") for node in (workflow.graph_json or {}).get("nodes", []) if node.get("id") == "crawl"), ""))
+            or "article.news-post .list-item_news > a.special-btn[href]" not in str(next((node.get("config", {}).get("link_selector", "") for node in (workflow.graph_json or {}).get("nodes", []) if node.get("id") == "crawl"), ""))
+            or "minfin-news-all-v1" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "structured_tables" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "attachment_documents" not in str((workflow.graph_json or {}).get("nodes", []))
+            or any(node.get("id") == "scope" for node in (workflow.graph_json or {}).get("nodes", []))
+        ):
+            # NEWS-07 must stay tied to the official MinFin archive.  Do not
+            # leave legacy generic workflows with an unscoped page frontier.
+            graph = minfin_market_news_graph(source.id, dataset.id, incremental=True)
             workflow.graph_json = graph
             workflow.version += 1
             workflow.published_version = None

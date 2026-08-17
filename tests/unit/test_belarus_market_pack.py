@@ -17,6 +17,7 @@ from app.services.belarus_market_pack import (
     install_belarus_market_pack,
     passport_sources,
 )
+from app.seed_templates import minfin_market_news_graph
 from sqlalchemy import func, select
 from workflow_engine.nodes import ParseTableNode, TransformNode
 from workflow_engine.types import ExecutionContext
@@ -90,6 +91,49 @@ def test_bcse_releases_profile_includes_every_article_in_the_configured_section(
     assert selection["default"]["action"] == "INCLUDE"
     assert selection["default"]["ruleId"] == "bcse-releases-all-v1"
     assert selection["rules"] == []
+
+
+def test_minfin_news_uses_scoped_archive_detail_graph_with_auditable_selection():
+    graph = minfin_market_news_graph("source", "dataset", incremental=True)
+    crawl = next(node["config"] for node in graph["nodes"] if node["id"] == "crawl")
+    mapping = next(node["config"]["fields"] for node in graph["nodes"] if node["id"] == "mapping")
+
+    assert crawl["listing_url"] == "https://www.minfin.gov.by/public/ru/news/"
+    assert crawl["listing_fetch_mode"] == "HTTP"
+    assert crawl["link_selector"] == "article.news-post .list-item_news > a.special-btn[href]"
+    assert crawl["pagination_enabled"] is True
+    assert crawl["pagination_next_selector"] == ".pagination a[rel='next'][href]"
+    assert crawl["direct_document_record"] is True
+    assert crawl["save_artifacts"] is True
+    assert any(field["name"] == "tables" and field["value"] == "structured_tables" for field in crawl["detail_fields"])
+    assert any(field["name"] == "attachments" and field["value"] == "links" for field in crawl["detail_fields"])
+    assert {field["target"]: field.get("constant") for field in mapping}["source_id"] == "minfin-news"
+    assert {field["target"]: field.get("constant") for field in mapping}["selection_rule_id"] == "minfin-news-all-v1"
+
+
+def test_installer_creates_the_dedicated_minfin_news_workflow(client):
+    with SessionLocal() as db:
+        admin = db.scalar(select(User).order_by(User.created_at))
+        install_belarus_market_pack(db, admin)
+        workflow = db.scalar(select(Workflow).where(Workflow.name == "new-news-07: Министерство финансов"))
+        source = next(
+            item for item in db.scalars(select(Source)).all()
+            if (item.settings or {}).get("source_key") == "news-07"
+        )
+        membership = db.scalar(
+            select(DatasetSourceMembership).where(DatasetSourceMembership.source_key == "news-07")
+        )
+        schedule = db.scalar(select(Schedule).where(Schedule.workflow_id == workflow.id))
+
+    assert workflow is not None
+    assert workflow.graph_json["settings"]["source_id"] == source.id
+    assert workflow.graph_json["settings"]["dataset_id"] == membership.dataset_id
+    assert next(node for node in workflow.graph_json["nodes"] if node["id"] == "crawl")["config"]["listing_url"] == "https://www.minfin.gov.by/public/ru/news/"
+    assert membership.source_id == source.id
+    assert membership.workflow_id == workflow.id
+    assert schedule.name == workflow.name
+    assert schedule.cron == "0 8 * * 1-5"
+    assert schedule.timezone == "Europe/Minsk"
 
 
 def test_pack_installer_is_idempotent_and_creates_per_source_workflows(client):
