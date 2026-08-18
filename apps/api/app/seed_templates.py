@@ -525,6 +525,61 @@ def centraldepo_market_news_graph(source_id: str, dataset_id: str, *, incrementa
         "save_artifacts": True,
     }
 
+    return {
+        "version": 1,
+        "settings": {"source_id": source_id, "dataset_id": dataset_id, "natural_key_fields": ["source_id", "identity_key"]},
+        "nodes": [
+            {"id": "trigger", "type": "manual_trigger", "position": {"x": 30, "y": 180}, "config": {}},
+            {"id": "crawl", "type": "crawl_links", "position": {"x": 280, "y": 180}, "config": crawl_config},
+            {"id": "mapping", "type": "mapping", "position": {"x": 590, "y": 180}, "config": {"input_path": "records", "fields": [{"target": "source_id", "constant": "centraldepo-news"}, {"target": "source_name", "constant": "Центральный депозитарий / новости"}, {"target": "canonical_url", "source_path": "url"}, {"target": "title", "source_path": "title"}, {"target": "body_text", "source_path": "body_text"}, {"target": "candidate_status", "constant": "INCLUDE"}, {"target": "access_status", "constant": "PUBLIC"}, {"target": "selection_rule_id", "constant": "centraldepo-news-all-v1"}]}},
+            {"id": "validate", "type": "validate", "position": {"x": 850, "y": 180}, "config": {"input_path": "records", "required": ["source_id", "source_name", "canonical_url", "title", "body_text", "candidate_status", "access_status", "selection_rule_id"], "fail_on_error": True}},
+            {"id": "output", "type": "output", "position": {"x": 1120, "y": 180}, "config": {"input_path": "records", "name": "market_news"}},
+        ],
+        "edges": [{"id": "e1", "source": "trigger", "target": "crawl"}, {"id": "e2", "source": "crawl", "target": "mapping"}, {"id": "e3", "source": "mapping", "target": "validate"}, {"id": "e4", "source": "validate", "target": "output"}],
+    }
+
+def myfin_securities_market_news_graph(source_id: str, dataset_id: str, *, incremental: bool = False) -> dict:
+    """MyFin ``Рынки → Ценные бумаги`` list/detail workflow."""
+    listing = "https://myfin.by/article/rynki/cennye-bumagi"
+    crawl_config = {
+        "listing_url": listing, "source_entry_url": listing, "base_url": "https://myfin.by/",
+        "listing_fetch_mode": "HTTP", "listing_wait_until": "networkidle",
+        "link_selector": "section.section--d.bg-white article.news-card a.news-card__link[href*='/article/rynki/']",
+        "url_pattern": r"/article/rynki/(?!cennye-bumagi(?:[/?#]|$))[^/?#]+(?:-[0-9]+)?/?$",
+        "same_origin_only": True, "pagination_enabled": True, "pagination_max_pages": 100,
+        "pagination_next_selector": "a[data-page]:has(span.ic-pagin-next)",
+        "pagination_url_template": listing + "?page={{page}}",
+        "pagination": {"enabled": True, "mode": "page", "urlTemplate": listing + "?page={{page}}", "start": 1, "maxPages": 100},
+        "crawler_config_version": "myfin-securities-list-detail-v1", "include_listing_fields": True,
+        "max_items": 5000, "max_pages": 5000, "concurrency": 4, "request_retries": 2,
+        "request_timeout": 45, "timeout": 900, "detail_fetch_mode": "PLAYWRIGHT",
+        "language": "ru", "source_name": "MyFin / ценные бумаги",
+        "detail_fields": [
+            {"name": "title", "selector": "h1, .article-title"},
+            {"name": "summary_raw", "selector": "meta[name='description']", "attribute": "content"},
+            {"name": "source_published_at", "selector": "time[datetime], .article-date", "attribute": "datetime", "timezone": "Europe/Minsk"},
+            {"name": "body_text", "selector": ".article__content", "value": "text"},
+            {"name": "body_html", "selector": ".article__content", "value": "html"},
+            {"name": "tables", "selector": ".article__content table", "multiple": True, "value": "structured_tables"},
+            {"name": "attachments", "selector": ".article__content a[href$='.pdf'], .article__content a[href$='.doc'], .article__content a[href$='.xlsx'], .article__content a[href$='.xls'], .article__content a[href$='.csv'], .article__content a[href$='.zip']", "multiple": True, "value": "links"}
+        ],
+        "detail_constants": {"language": "ru", "source_name": "MyFin / ценные бумаги"},
+        "drop_query_params": ["utm_source", "utm_medium", "utm_campaign"], "save_artifacts": True
+    }
+    mapping_fields = [
+        {"target": "source_id", "constant": "myfin-securities"}, {"target": "source_name", "constant": "MyFin / ценные бумаги"}, {"target": "source_section", "constant": "securities"},
+        {"target": "source_authority", "constant": "PRIMARY_OR_MEDIA"}, {"target": "external_id", "source_path": "record_id"}, {"target": "identity_key", "source_path": "record_id"},
+        {"target": "canonical_url", "source_path": "url"}, {"target": "title", "source_path": "title"}, {"target": "summary_raw", "source_path": "summary_raw"},
+        {"target": "body_text", "source_path": "body_text"}, {"target": "body_html", "source_path": "body_html"}, {"target": "tables", "source_path": "tables", "default": []},
+        {"target": "source_published_at", "source_path": "source_published_at"}, {"target": "candidate_status", "constant": "INCLUDE"}, {"target": "access_status", "constant": "PUBLIC"},
+        {"target": "selection_rule_id", "constant": "myfin-securities-all-v1"}, {"target": "selection_rule_version", "constant": "news-passport-v1"},
+        {"target": "selection_reason", "constant": "all publications from the MyFin securities category feed"}, {"target": "selection_evidence", "constant": {"section_url": listing, "url_prefix": "/article/rynki/"}},
+        {"target": "attachments", "source_path": "attachments", "default": []}, {"target": "language", "source_path": "language"}, {"target": "fetched_at", "source_path": "fetched_at"}
+    ]
+    return {"version": 1, "settings": {"source_id": source_id, "dataset_id": dataset_id, "natural_key_fields": ["source_id", "identity_key"], "review_policy": {"new": False, "changed": False, "confidence_below": 0.8}}, "nodes": [
+        {"id": "trigger", "type": "manual_trigger", "position": {"x": 30, "y": 180}, "config": {}}, {"id": "crawl", "type": "crawl_links", "position": {"x": 280, "y": 180}, "config": crawl_config}, {"id": "mapping", "type": "mapping", "position": {"x": 590, "y": 180}, "config": {"input_path": "records", "fields": mapping_fields}}, {"id": "validate", "type": "validate", "position": {"x": 850, "y": 180}, "config": {"input_path": "records", "required": ["source_id", "source_name", "source_section", "canonical_url", "title", "body_text", "candidate_status", "selection_rule_id"], "fail_on_error": True}}, {"id": "output", "type": "output", "position": {"x": 1120, "y": 180}, "config": {"input_path": "records", "name": "market_news"}}
+    ], "edges": [{"id": "e1", "source": "trigger", "target": "crawl"}, {"id": "e2", "source": "crawl", "target": "mapping"}, {"id": "e3", "source": "mapping", "target": "validate"}, {"id": "e4", "source": "validate", "target": "output"}] }
+
     mapping_fields = [
         {"target": "source_id", "constant": "centraldepo-news"},
         {"target": "source_name", "constant": "Центральный депозитарий / новости"},
@@ -563,7 +618,7 @@ def centraldepo_market_news_graph(source_id: str, dataset_id: str, *, incrementa
     }
 
 
-def primepress_analysis_market_news_graph(source_id: str, dataset_id: str, *, incremental: bool = False) -> dict:
+def _legacy_primepress_analysis_config(source_id: str, dataset_id: str, *, incremental: bool = False) -> dict:
     """PrimePress ``Аналитика`` archive, list → detail over HTTP.
 
     The Bitrix archive contains a related-articles sidebar inside each card;
@@ -616,6 +671,117 @@ def primepress_analysis_market_news_graph(source_id: str, dataset_id: str, *, in
         "drop_query_params": ["utm_source", "utm_medium", "utm_campaign", "bxrand"],
         "save_artifacts": True,
     }
+
+
+def primepress_finance_market_news_graph(source_id: str, dataset_id: str, *, incremental: bool = False) -> dict:
+    """PrimePress ``Финансы`` archive, excluding bank-only publications.
+
+    The listing is a scoped HTML/Bitrix archive.  We follow only links from
+    that category, traverse the bounded ``PAGEN_1`` pages and fetch each full
+    detail page before applying the transparent market-vs-bank rules.  The
+    final filter keeps only deterministic ``INCLUDE`` decisions, so records
+    from other sections, bank-only topics and unresolved ambiguous material
+    never reach the shared ``Новости рынка`` dataset.
+    """
+    crawl_config = {
+        "listing_url": "https://primepress.by/news/finansi/",
+        "source_entry_url": "https://primepress.by/news/finansi/",
+        "base_url": "https://primepress.by/",
+        "listing_fetch_mode": "HTTP",
+        "listing_wait_until": "networkidle",
+        "link_selector": "div.bx-newslist-container a[href*='/news/finansi/']",
+        "url_pattern": r"/news/finansi/(?!$|#)[^/?#]+/?$",
+        "same_origin_only": True,
+        "pagination_enabled": True,
+        "pagination_max_pages": 25,
+        "pagination_next_selector": "a.main-ui-pagination-next[href]",
+        "pagination_url_template": "https://primepress.by/news/finansi/?PAGEN_1={{page}}",
+        "pagination": {"enabled": True, "mode": "page", "urlTemplate": "https://primepress.by/news/finansi/?PAGEN_1={{page}}", "start": 1, "maxPages": 25},
+        "pagination_wait_ms": 250,
+        "crawler_config_version": "primepress-finance-list-detail-v1",
+        "include_listing_fields": True,
+        "max_items": 5000,
+        "max_pages": 25,
+        "concurrency": 6,
+        "delay_ms": 100,
+        "request_retries": 2,
+        "request_timeout": 45,
+        "timeout": 900,
+        "detail_fetch_mode": "HTTP",
+        "language": "ru",
+        "source_name": "PrimePress",
+        "attachment_base_url": "https://primepress.by/",
+        "attachment_documents": {
+            "enabled": True,
+            "max_files": 25,
+            "extensions": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip"],
+        },
+        "detail_fields": [
+            {"name": "title", "selector": "h1.title.full-title, h1.title, h1"},
+            {"name": "summary_raw", "selector": "meta[name='description']", "attribute": "content"},
+            {"name": "source_published_at", "selector": "[itemprop='datePublished'], .news-detail-date, time[datetime]", "timezone": "Europe/Minsk", "format": "YYYY-MM-DD"},
+            {"name": "body_text", "selector": "[itemprop='articleBody'], article, .detail-text", "value": "text"},
+            {"name": "body_html", "selector": "[itemprop='articleBody'], article, .detail-text", "value": "html"},
+            {"name": "tables", "selector": "[itemprop='articleBody'] table, article table, .detail-text table", "multiple": True, "value": "structured_tables"},
+            {"name": "attachments", "selector": "[itemprop='articleBody'] a[href$='.pdf'], [itemprop='articleBody'] a[href$='.doc'], [itemprop='articleBody'] a[href$='.docx'], [itemprop='articleBody'] a[href$='.xls'], [itemprop='articleBody'] a[href$='.xlsx'], [itemprop='articleBody'] a[href$='.csv'], [itemprop='articleBody'] a[href$='.zip'], article a[href$='.pdf'], article a[href$='.doc'], article a[href$='.docx'], article a[href$='.xls'], article a[href$='.xlsx'], article a[href$='.csv'], article a[href$='.zip']", "multiple": True, "value": "links"},
+            {"name": "category", "selector": "meta[property='article:section'], .breadcrumbs, .breadcrumb"},
+            {"name": "paywall_marker", "selector": ".buy-price, .detail_analitika_price, .price_list"},
+        ],
+        "detail_constants": {"language": "ru", "source_name": "PrimePress"},
+        "drop_query_params": ["utm_source", "utm_medium", "utm_campaign", "bxrand"],
+        "save_artifacts": True,
+    }
+    mapping_fields = [
+        {"target": "source_id", "constant": "primepress-finance"},
+        {"target": "source_name", "constant": "PrimePress / финансы (без банков)"},
+        {"target": "source_section", "constant": "finance"},
+        {"target": "source_authority", "constant": "PRIMARY_OR_MEDIA"},
+        {"target": "external_id", "source_path": "record_id"},
+        {"target": "identity_key", "source_path": "record_id"},
+        {"target": "canonical_url", "source_path": "url"},
+        {"target": "title", "source_path": "title"},
+        {"target": "summary_raw", "source_path": "summary_raw"},
+        {"target": "body_text", "source_path": "body_text"},
+        {"target": "body_html", "source_path": "body_html"},
+        {"target": "tables", "source_path": "tables", "default": []},
+        {"target": "category", "source_path": "category"},
+        {"target": "source_published_at", "source_path": "source_published_at"},
+        {"target": "candidate_status", "source_path": "candidate_status"},
+        {"target": "access_status", "source_path": "access_status"},
+        {"target": "access_evidence", "source_path": "access_evidence"},
+        {"target": "selection_rule_id", "source_path": "selection_rule_id"},
+        {"target": "selection_rule_version", "constant": "primepress-finance-rules-v1"},
+        {"target": "selection_reason", "source_path": "selection_reason"},
+        {"target": "selection_evidence", "source_path": "selection_evidence"},
+        {"target": "attachments", "source_path": "attachments", "default": []},
+        {"target": "language", "source_path": "language"},
+        {"target": "fetched_at", "source_path": "fetched_at"},
+        {"target": "observed_at", "source_path": "observed_at"},
+    ]
+    operations = [
+        {"type": "classify_access", "fields": ["title", "summary_raw", "body_text", "paywall_marker"], "default": "PUBLIC", "rules": [
+            {"status": "PAYWALLED", "when": {"anyPatterns": ["Платный контент", "Стоимость:"]}},
+        ], "redactFields": ["body_text", "body_html"]},
+        {"type": "select_by_rules", "fields": ["title", "summary_raw", "body_text", "category", "url"],
+         "default": {"action": "AMBIGUOUS", "ruleId": "primepress-finance-context-v1", "reason": "finance item requires explicit market context and bank-only exclusion"},
+         "rules": [
+             {"id": "primepress-finance-market-context-v1", "action": "INCLUDE", "reason": "market context takes precedence over bank vocabulary", "when": {"anyPatterns": ["НБРБ", "БВФБ", "облигац", "валютн.*рын", "ценн.*бумаг", "фондов.*рын", "курс.*валют"], "regex": True}},
+             {"id": "primepress-finance-bank-exclusion-v1", "action": "EXCLUDE", "reason": "bank-only topic", "when": {"anyPatterns": ["банковск.*вклад", "депозитн.*продукт", "кредитн.*продукт", "банковск.*кредит", "банковск.*услуг"], "regex": True}},
+         ]},
+    ]
+    return {
+        "version": 1,
+        "settings": {"source_id": source_id, "dataset_id": dataset_id, "natural_key_fields": ["source_id", "identity_key"], "review_policy": {"new": False, "changed": True, "confidence_below": 0.8}},
+        "nodes": [
+            {"id": "trigger", "type": "manual_trigger", "position": {"x": 30, "y": 180}, "config": {}},
+            {"id": "crawl", "type": "crawl_links", "position": {"x": 280, "y": 180}, "config": crawl_config},
+            {"id": "process", "type": "transform", "position": {"x": 560, "y": 180}, "config": {"input_path": "records", "operations": operations, "filters": [{"field": "candidate_status", "operator": "equals", "value": "INCLUDE", "action": "include_only", "reason": "only deterministic non-bank finance publications"}], "identity": ["url"], "transformRevision": "primepress-finance-selection@1"}},
+            {"id": "mapping", "type": "mapping", "position": {"x": 820, "y": 180}, "config": {"input_path": "records", "fields": mapping_fields}},
+            {"id": "validate", "type": "validate", "position": {"x": 1080, "y": 180}, "config": {"input_path": "records", "required": ["source_id", "source_name", "source_section", "canonical_url", "title", "body_text", "candidate_status", "access_status", "selection_rule_id"], "fail_on_error": True}},
+            {"id": "output", "type": "output", "position": {"x": 1340, "y": 180}, "config": {"input_path": "records", "name": "market_news"}},
+        ],
+        "edges": [{"id": "e1", "source": "trigger", "target": "crawl"}, {"id": "e2", "source": "crawl", "target": "process"}, {"id": "e3", "source": "process", "target": "mapping"}, {"id": "e4", "source": "mapping", "target": "validate"}, {"id": "e5", "source": "validate", "target": "output"}],
+    }
     mapping_fields = [
         {"target": "source_id", "constant": "primepress-analysis"},
         {"target": "source_name", "constant": "PrimePress / аналитика"},
@@ -661,6 +827,61 @@ def primepress_analysis_market_news_graph(source_id: str, dataset_id: str, *, in
         ],
         "edges": [{"id": "e1", "source": "trigger", "target": "crawl"}, {"id": "e2", "source": "crawl", "target": "process"}, {"id": "e3", "source": "process", "target": "mapping"}, {"id": "e4", "source": "mapping", "target": "validate"}, {"id": "e5", "source": "validate", "target": "output"}],
     }
+
+
+def primepress_analysis_market_news_graph(source_id: str, dataset_id: str, *, incremental: bool = False) -> dict:
+    """PrimePress analytics list/detail graph (kept separate from finance)."""
+    crawl_config = {
+        "listing_url": "https://primepress.by/analitika/",
+        "source_entry_url": "https://primepress.by/analitika/",
+        "base_url": "https://primepress.by/",
+        "listing_fetch_mode": "HTTP",
+        "link_selector": "div.pagenav_wrap > div.item > div.col-left > div.title > a[href]",
+        "url_pattern": r"/analitika/(?!poluchit-obrazets/)[^/?#]+/?$",
+        "same_origin_only": True,
+        "pagination_enabled": True,
+        "pagination_max_pages": 100,
+        "pagination_next_selector": ".pagenav a.btn_next[href], .pagenav a[rel='next'][href]",
+        "pagination_wait_ms": 250,
+        "crawler_config_version": "primepress-analysis-list-detail-v1",
+        "include_listing_fields": True,
+        "max_items": 5000,
+        "max_pages": 5000,
+        "concurrency": 6,
+        "delay_ms": 100,
+        "request_retries": 2,
+        "request_timeout": 45,
+        "timeout": 900,
+        "detail_fetch_mode": "HTTP",
+        "language": "ru",
+        "source_name": "PrimePress",
+        "attachment_base_url": "https://primepress.by/",
+        "attachment_documents": {"enabled": True, "max_files": 25, "extensions": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip"]},
+        "detail_fields": [
+            {"name": "title", "selector": "h1.title.full-title, h1.title, h1"},
+            {"name": "summary_raw", "selector": "meta[name='description']", "attribute": "content"},
+            {"name": "source_published_at", "selector": "[itemprop='datePublished']", "attribute": "content", "timezone": "Europe/Minsk", "format": "YYYY-MM-DD"},
+            {"name": "body_text", "selector": "[itemprop='articleBody']", "value": "text"},
+            {"name": "body_html", "selector": "[itemprop='articleBody']", "value": "html"},
+            {"name": "tables", "selector": "[itemprop='articleBody'] table", "multiple": True, "value": "structured_tables"},
+            {"name": "attachments", "selector": "[itemprop='articleBody'] a[href$='.pdf'], [itemprop='articleBody'] a[href$='.doc'], [itemprop='articleBody'] a[href$='.docx'], [itemprop='articleBody'] a[href$='.xls'], [itemprop='articleBody'] a[href$='.xlsx'], [itemprop='articleBody'] a[href$='.csv'], [itemprop='articleBody'] a[href$='.zip']", "multiple": True, "value": "links"},
+            {"name": "paywall_marker", "selector": ".buy-price, .detail_analitika_price, .price_list"},
+        ],
+        "detail_constants": {"language": "ru", "source_name": "PrimePress"},
+        "drop_query_params": ["utm_source", "utm_medium", "utm_campaign", "bxrand"],
+        "save_artifacts": True,
+    }
+    mapping_fields = [
+        {"target": "source_id", "constant": "primepress-analysis"}, {"target": "source_name", "constant": "PrimePress / аналитика"}, {"target": "source_section", "constant": "analysis"}, {"target": "source_authority", "constant": "PRIMARY_OR_MEDIA"},
+        {"target": "external_id", "source_path": "record_id"}, {"target": "identity_key", "source_path": "record_id"}, {"target": "canonical_url", "source_path": "url"}, {"target": "title", "source_path": "title"}, {"target": "summary_raw", "source_path": "summary_raw"}, {"target": "body_text", "source_path": "body_text"}, {"target": "body_html", "source_path": "body_html"}, {"target": "tables", "source_path": "tables", "default": []}, {"target": "source_published_at", "source_path": "source_published_at"}, {"target": "candidate_status", "source_path": "candidate_status"}, {"target": "access_status", "source_path": "access_status"}, {"target": "access_evidence", "source_path": "access_evidence"}, {"target": "selection_rule_id", "source_path": "selection_rule_id"}, {"target": "selection_rule_version", "constant": "news-passport-v2"}, {"target": "selection_reason", "source_path": "selection_reason"}, {"target": "selection_evidence", "source_path": "selection_evidence"}, {"target": "attachments", "source_path": "attachments", "default": []}, {"target": "language", "source_path": "language"}, {"target": "fetched_at", "source_path": "fetched_at"}, {"target": "observed_at", "source_path": "observed_at"},
+    ]
+    operations = [
+        {"type": "classify_access", "fields": ["paywall_marker", "title", "summary_raw", "body_text"], "default": "PUBLIC", "rules": [{"status": "PAYWALLED", "when": {"anyPatterns": ["Стоимость:", "Платный контент"]}}], "redactFields": ["body_text", "body_html"]},
+        {"type": "select_by_rules", "fields": ["title", "summary_raw", "body_text", "url"], "default": {"action": "INCLUDE", "ruleId": "primepress-analysis-all-v1", "reason": "all articles in the configured PrimePress analytics section"}, "rules": []},
+    ]
+    return {"version": 1, "settings": {"source_id": source_id, "dataset_id": dataset_id, "natural_key_fields": ["source_id", "identity_key"], "review_policy": {"new": False, "changed": False, "confidence_below": 0.8}}, "nodes": [
+        {"id": "trigger", "type": "manual_trigger", "position": {"x": 30, "y": 180}, "config": {}}, {"id": "crawl", "type": "crawl_links", "position": {"x": 280, "y": 180}, "config": crawl_config}, {"id": "process", "type": "transform", "position": {"x": 560, "y": 180}, "config": {"input_path": "records", "operations": operations, "identity": ["url"]}}, {"id": "mapping", "type": "mapping", "position": {"x": 820, "y": 180}, "config": {"input_path": "records", "fields": mapping_fields}}, {"id": "validate", "type": "validate", "position": {"x": 1080, "y": 180}, "config": {"input_path": "records", "required": ["source_id", "source_name", "canonical_url", "title", "candidate_status", "access_status", "selection_rule_id"], "fail_on_error": True}}, {"id": "output", "type": "output", "position": {"x": 1340, "y": 180}, "config": {"input_path": "records", "name": "market_news"}},
+    ], "edges": [{"id": "e1", "source": "trigger", "target": "crawl"}, {"id": "e2", "source": "crawl", "target": "process"}, {"id": "e3", "source": "process", "target": "mapping"}, {"id": "e4", "source": "mapping", "target": "validate"}, {"id": "e5", "source": "validate", "target": "output"}]}
 
 
 def nbrb_market_press_graph(source_id: str, dataset_id: str, *, incremental: bool = False) -> dict:

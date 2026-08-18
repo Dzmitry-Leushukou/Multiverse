@@ -36,6 +36,8 @@ from app.seed_templates import (
     nbrb_market_press_graph,
     nbrb_market_statistics_graph,
     primepress_analysis_market_news_graph,
+    primepress_finance_market_news_graph,
+    myfin_securities_market_news_graph,
 )
 from app.services.preset_compiler import compile_preset
 from sqlalchemy import select
@@ -76,6 +78,8 @@ WORKFLOW_PREFIXES = {
     "news-07": "new-news-07",
     "news-08": "new-news-08",
     "news-09": "new-news-09",
+    "news-10": "new-news-10",
+    "news-11": "new-news-11",
     "news-03": "new-news-03",
 }
 
@@ -303,14 +307,14 @@ def install_belarus_market_pack(db: Session, admin: User) -> dict[str, int]:
         dataset = datasets[descriptor.dataset_group]
         source = _find_pack_source(db, project.id, descriptor.key)
         if source is None:
-            source = Source(project_id=project.id, name=descriptor.name, source_type="WEB_PAGE", entry_url=descriptor.url, base_url=descriptor.url, fetch_mode="PLAYWRIGHT" if descriptor.key in {"news-01", "news-02", "news-03", "news-05"} else "HTTP", settings={"source_key": descriptor.key, "authority": "SECONDARY" if "tg-" in descriptor.key else "PRIMARY", "access": "PUBLIC"})
+            source = Source(project_id=project.id, name=descriptor.name, source_type="WEB_PAGE", entry_url=descriptor.url, base_url=descriptor.url, fetch_mode="PLAYWRIGHT" if descriptor.key in {"news-01", "news-02", "news-03", "news-05", "news-11"} else "HTTP", settings={"source_key": descriptor.key, "authority": "SECONDARY" if "tg-" in descriptor.key else "PRIMARY", "access": "PUBLIC"})
             db.add(source); db.flush()
         elif source.entry_url != descriptor.url:
             # The passports (and their URL overrides) are the pack's canonical
             # entry points; keep an existing source row in sync on re-import.
             source.entry_url = descriptor.url
             source.base_url = descriptor.url
-        if descriptor.key in {"news-01", "news-02", "news-03", "news-05"}:
+        if descriptor.key in {"news-01", "news-02", "news-03", "news-05", "news-11"}:
             source.fetch_mode = "PLAYWRIGHT"
         config = _preset_config(descriptor)
         config_hash = _hash(config)
@@ -349,6 +353,10 @@ def install_belarus_market_pack(db: Session, admin: User) -> dict[str, int]:
                 if descriptor.key == "news-08"
                 else primepress_analysis_market_news_graph(source.id, dataset.id, incremental=True)
                 if descriptor.key == "news-09"
+                else primepress_finance_market_news_graph(source.id, dataset.id, incremental=True)
+                if descriptor.key == "news-10"
+                else myfin_securities_market_news_graph(source.id, dataset.id, incremental=True)
+                if descriptor.key == "news-11"
                 else compile_preset(blueprint.graph_json, preset.__dict__).graph
             )
             graph["settings"]["source_id"] = source.id
@@ -524,6 +532,40 @@ def install_belarus_market_pack(db: Session, admin: User) -> dict[str, int]:
             # Repair it in place so a re-bootstrap converges to the reviewed
             # PrimePress list/detail contract without changing row IDs.
             graph = primepress_analysis_market_news_graph(source.id, dataset.id, incremental=True)
+            workflow.graph_json = graph
+            workflow.version += 1
+            workflow.published_version = None
+            workflow.graph_json["settings"]["compiledPlanDigest"] = compile_executable_plan(graph, project_id=project.id, workflow_id=workflow.id, workflow_version=workflow.version, source_id=source.id, revision_refs={"sourcePresetRevisionId": preset.id}).digest
+        elif descriptor.key == "news-10" and (
+            not any(node.get("id") == "crawl" for node in (workflow.graph_json or {}).get("nodes", []))
+            or "https://primepress.by/news/finansi/" not in str(next((node.get("config", {}).get("listing_url", "") for node in (workflow.graph_json or {}).get("nodes", []) if node.get("id") == "crawl"), ""))
+            or "div.bx-newslist-container" not in str(next((node.get("config", {}).get("link_selector", "") for node in (workflow.graph_json or {}).get("nodes", []) if node.get("id") == "crawl"), ""))
+            or "main-ui-pagination-next" not in str(next((node.get("config", {}).get("pagination_next_selector", "") for node in (workflow.graph_json or {}).get("nodes", []) if node.get("id") == "crawl"), ""))
+            or "primepress-finance-list-detail-v1" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "primepress-finance-bank-exclusion-v1" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "news-detail-date" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "candidate_status" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "selection_rule_version" not in str((workflow.graph_json or {}).get("nodes", []))
+        ):
+            # NEWS-10 previously fell through to the generic compiler.  Keep
+            # the existing workflow/membership IDs but converge its graph to
+            # the reviewed category-scoped PrimePress finance parser.
+            graph = primepress_finance_market_news_graph(source.id, dataset.id, incremental=True)
+            workflow.graph_json = graph
+            workflow.version += 1
+            workflow.published_version = None
+            workflow.graph_json["settings"]["compiledPlanDigest"] = compile_executable_plan(graph, project_id=project.id, workflow_id=workflow.id, workflow_version=workflow.version, source_id=source.id, revision_refs={"sourcePresetRevisionId": preset.id}).digest
+        elif descriptor.key == "news-11" and (
+            not any(node.get("id") == "crawl" for node in (workflow.graph_json or {}).get("nodes", []))
+            or "https://myfin.by/article/rynki/cennye-bumagi" not in str(next((node.get("config", {}).get("listing_url", "") for node in (workflow.graph_json or {}).get("nodes", []) if node.get("id") == "crawl"), ""))
+            or "myfin-securities-list-detail-v1" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "myfin-securities-all-v1" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "cennye-bumagi" not in str((workflow.graph_json or {}).get("nodes", []))
+            or ".article__content" not in str((workflow.graph_json or {}).get("nodes", []))
+            or "section.section--d.bg-white" not in str((workflow.graph_json or {}).get("nodes", []))
+            or '"listing_fetch_mode": "HTTP"' not in str((workflow.graph_json or {}).get("nodes", []))
+        ):
+            graph = myfin_securities_market_news_graph(source.id, dataset.id, incremental=True)
             workflow.graph_json = graph
             workflow.version += 1
             workflow.published_version = None

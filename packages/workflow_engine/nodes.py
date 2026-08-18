@@ -371,6 +371,23 @@ async def collect_current_paginated_html(
         # uncollected third page for a two-page traversal.
         if index + 1 >= max_pages:
             break
+        # Prefer an explicit page URL template when supplied.  Some pagers
+        # render numbered links plus a next icon whose click handler is
+        # intercepted by site JavaScript; navigating the reviewed template is
+        # deterministic and preserves every page in the merged listing.
+        page_template = str(config.get("pagination_url_template") or "").strip()
+        if page_template:
+            next_url = page_template.replace("{{page}}", str(index + 2)).replace("{{offset}}", str(index + 2))
+            try:
+                await page.goto(next_url, wait_until="domcontentloaded", timeout=timeout_ms)
+                await page.wait_for_timeout(int(config.get("pagination_wait_ms") or 500))
+                if egress_guard:
+                    egress_guard.assert_safe()
+            except Exception:
+                break
+            if await page_text_signature(page) == signature:
+                break
+            continue
         candidates = page.locator(selector)
         next_link = None
         for index in range(await candidates.count()):
@@ -811,6 +828,13 @@ class CrawlLinksNode:
                     artifact: dict[str, Any] | None = None
                     if config.get("save_artifacts", True):
                         artifact_id = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(candidate["record_id"]))
+                        # Windows still enforces the legacy MAX_PATH limit for
+                        # ordinary local artifact paths.  Listing/detail URLs
+                        # can contain long Bitrix slugs, so bound only the
+                        # human-readable suffix while retaining the stable
+                        # digest prefix used for provenance.
+                        if len(artifact_id) > 96:
+                            artifact_id = artifact_id[:96]
                         detail_suffix = Path(urlsplit(detail_url).path).suffix.lower()
                         if detail_suffix not in {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip"}:
                             detail_suffix = ".json" if "json" in artifact_content_type else ".html"
@@ -988,6 +1012,7 @@ class CrawlLinksNode:
                     "pagination_enabled": config.get("pagination_enabled", True),
                     "pagination_max_pages": config.get("pagination_max_pages", 25),
                     "pagination_next_selector": config.get("pagination_next_selector", ""),
+                    "pagination_url_template": config.get("pagination_url_template", ""),
                     "pagination_wait_ms": config.get("pagination_wait_ms", 500),
                     "tabs_enabled": config.get("tabs_enabled", False),
                     "tabs_wait_ms": config.get("tabs_wait_ms", 500),
@@ -1006,7 +1031,7 @@ class CrawlLinksNode:
             # largest collection silently drops sibling tabs/categories on
             # sites that expose one endpoint per tab.
             network_payloads = [item.get("body") for item in rendered.get("network", []) if isinstance(item, dict) and item.get("body") is not None]
-            if not config.get("items_path"):
+            if not config.get("items_path") and config.get("prefer_network_listing", True):
                 network_items = self._merge_url_lists(network_payloads)
                 if network_items:
                     context.variables["_crawl_listing_diagnostics"] = {
